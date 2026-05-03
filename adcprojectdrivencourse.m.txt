@@ -1,0 +1,75 @@
+%% DSSS Communication System: Simulation and Performance Evaluation
+% End-to-end DSSS (BPSK) over AWGN with BER vs SNR
+% Works without Communications Toolbox (no awgn() used)
+
+clear; clc; close all;
+
+%% Parameters
+Nbits   = 2e4;               % number of bits (increase for smoother curves)
+SNRdB   = 0:2:20;            % SNR range in dB
+L_list  = [1 4 8 16];        % spreading factors (chips per bit)
+rng(1);                      % repeatable results
+
+%% Generate random data bits and BPSK mapping
+dataBits = randi([0 1], 1, Nbits);
+dataBPSK = 2*dataBits - 1;   % 0->-1, 1->+1
+
+BER = zeros(length(L_list), length(SNRdB));
+
+%% Loop for different spreading factors
+for li = 1:length(L_list)
+    L = L_list(li);
+
+    % Generate PN sequence (chips): length = Nbits*L
+    pnBits = randi([0 1], 1, Nbits*L);
+    pn     = 2*pnBits - 1; % 0->-1, 1->+1
+
+    % Spread: repeat each data symbol L times and multiply by PN chips
+    dataUp     = repelem(dataBPSK, L);      % length = Nbits*L
+    txSpread   = dataUp .* pn;              % DSSS signal (chip-level)
+
+    % Normalize signal power to 1 (so SNR definition is clean)
+    txSpread = txSpread / rms(txSpread);
+
+    %% BER vs SNR loop
+    for si = 1:length(SNRdB)
+        snr_db = SNRdB(si);
+
+        % AWGN noise generation (real baseband)
+        % If signal power = 1, then noise variance = 1 / (10^(SNR/10))
+        snr_lin = 10^(snr_db/10);
+        noiseVar = 1/snr_lin;
+        noise = sqrt(noiseVar) * randn(1, length(txSpread));
+
+        rx = txSpread + noise;
+
+        % Despread: multiply by same PN sequence
+        rxDespread = rx .* pn;
+
+        % Integrate-and-dump over L chips to get bit decisions
+        rxMatrix = reshape(rxDespread, L, Nbits);
+        metric   = sum(rxMatrix, 1);        % correlation / integration result
+
+        detectedBits = metric > 0;
+        BER(li, si) = mean(detectedBits ~= dataBits);
+    end
+end
+
+%% Plot
+figure;
+semilogy(SNRdB, BER(1,:), 'o-', 'LineWidth', 1.5); hold on; grid on;
+for li = 2:length(L_list)
+    semilogy(SNRdB, BER(li,:), 'o-', 'LineWidth', 1.5);
+end
+xlabel('SNR (dB)');
+ylabel('Bit Error Rate (BER)');
+title('DSSS (BPSK) over AWGN: BER vs SNR for different spreading factors');
+legendStr = arrayfun(@(L) sprintf('L = %d', L), L_list, 'UniformOutput', false);
+legend(legendStr, 'Location', 'southwest');
+
+%% Print Processing Gain
+fprintf('Processing Gain (dB):\n');
+for L = L_list
+    PGdB = 10*log10(L);
+    fprintf('L = %2d  ->  PG = %.2f dB\n', L, PGdB);
+end
